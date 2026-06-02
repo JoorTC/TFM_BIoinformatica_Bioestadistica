@@ -71,7 +71,9 @@ Patient-gene heatmap generation.
 Proteomics-guided genomic interpretation.
 Required Packages
 
-## All analyses were performed in RStudio (version 2025.05.0).
+## Statistical Packages
+
+**All analyses were performed in RStudio (version 2025.05.0).**
 
 **Core Data Manipulation**
 dplyr
@@ -124,7 +126,6 @@ Upstream regulator analyses.
 STRING-based network analyses.
 Association rule tables.
 Co-occurrence matrices.
-Circos plots.
 Candidate variant tables.
 Variant prioritization reports.
 Publication-ready figures and supplementary material.
