@@ -75,7 +75,7 @@ Required Packages
 
 **All analyses were performed in RStudio (version 2025.05.0).**
 
-**Core Data Manipulation**
+**Core Data Manipulation:**
 dplyr
 tidyr
 tidyverse
@@ -84,7 +84,7 @@ stringr
 tibble
 reshape2
 
-**Statistical Analysis**
+**Statistical Analysis:** 
 mixOmics
 stats
 Visualization
@@ -92,18 +92,18 @@ ggplot2
 patchwork
 pheatmap
 
-**Functional Enrichment**
+**Functional Enrichment:**
 clusterProfiler
 org.Hs.eg.db
 ReactomePA
 enrichplot
 enrichR
 
-**Association Rule Mining**
+**Association Rule Mining:**
 arules
 arulesViz
 
-**Network Analysis**
+**Network Analysis:**
 igraph
 ggraph
 circlize
