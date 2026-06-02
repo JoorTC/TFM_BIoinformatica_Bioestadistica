@@ -1,0 +1,377 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2639
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww24040\viewh18180\viewkind0
+\pard\tx566\tx1133\tx1700\tx2267\tx2834\tx3401\tx3968\tx4535\tx5102\tx5669\tx6236\tx6803\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 # ============================================================\
+# REVIGO + UPSTREAM REGULATOR ANALYSIS\
+# From UniProt lists\
+# ============================================================\
+\
+if (!requireNamespace("BiocManager", quietly = TRUE)) \{\
+  install.packages("BiocManager")\
+\}\
+\
+packages_bioc <- c("clusterProfiler", "org.Hs.eg.db")\
+packages_cran <- c("enrichR", "writexl", "ggplot2", "dplyr", "stringr")\
+\
+for (pkg in packages_bioc) \{\
+  if (!requireNamespace(pkg, quietly = TRUE)) \{\
+    BiocManager::install(pkg)\
+  \}\
+\}\
+\
+for (pkg in packages_cran) \{\
+  if (!requireNamespace(pkg, quietly = TRUE)) \{\
+    install.packages(pkg, dependencies = TRUE)\
+  \}\
+\}\
+\
+library(clusterProfiler)\
+library(org.Hs.eg.db)\
+library(enrichR)\
+library(writexl)\
+library(ggplot2)\
+library(dplyr)\
+library(stringr)\
+\
+# -------------------------\
+# 1. UniProt protein lists\
+# -------------------------\
+\
+down_uniprot <- c(\
+  "P02751","P02652","P02675","P20930","P24821","P04275",\
+  "P21333","P02775","P49747","P02763","P01023","P18065",\
+  "Q93088","Q96PD5","P22692","P35858","P06727","Q02413",\
+  "P05062","P08185","P00742","P02533","P08697","P02768"\
+)\
+\
+up_uniprot <- c(\
+  "P02741","P60709","P07195","Q93079","P01817","P04264",\
+  "P23528","P02549","P13647","P01024","P00751"\
+)\
+\
+# -------------------------\
+# 2. Convert UniProt to SYMBOL and ENTREZID\
+# -------------------------\
+\
+up_map <- bitr(\
+  up_uniprot,\
+  fromType = "UNIPROT",\
+  toType = c("SYMBOL", "ENTREZID"),\
+  OrgDb = org.Hs.eg.db\
+)\
+\
+down_map <- bitr(\
+  down_uniprot,\
+  fromType = "UNIPROT",\
+  toType = c("SYMBOL", "ENTREZID"),\
+  OrgDb = org.Hs.eg.db\
+)\
+\
+up_genes_symbol <- unique(na.omit(up_map$SYMBOL))\
+down_genes_symbol <- unique(na.omit(down_map$SYMBOL))\
+\
+up_genes_entrez <- unique(na.omit(up_map$ENTREZID))\
+down_genes_entrez <- unique(na.omit(down_map$ENTREZID))\
+\
+write.csv(up_map, "upregulated_uniprot_to_gene_mapping.csv", row.names = FALSE)\
+write.csv(down_map, "downregulated_uniprot_to_gene_mapping.csv", row.names = FALSE)\
+\
+# ============================================================\
+# PART A. GO ENRICHMENT + REVIGO INPUT FILES\
+# ============================================================\
+\
+# -------------------------\
+# 3. GO Biological Process enrichment\
+# -------------------------\
+\
+go_up <- enrichGO(\
+  gene          = up_genes_entrez,\
+  OrgDb         = org.Hs.eg.db,\
+  keyType       = "ENTREZID",\
+  ont           = "BP",\
+  pAdjustMethod = "BH",\
+  pvalueCutoff  = 0.05,\
+  qvalueCutoff  = 0.20,\
+  readable      = TRUE\
+)\
+\
+go_down <- enrichGO(\
+  gene          = down_genes_entrez,\
+  OrgDb         = org.Hs.eg.db,\
+  keyType       = "ENTREZID",\
+  ont           = "BP",\
+  pAdjustMethod = "BH",\
+  pvalueCutoff  = 0.05,\
+  qvalueCutoff  = 0.20,\
+  readable      = TRUE\
+)\
+\
+go_up_df <- as.data.frame(go_up)\
+go_down_df <- as.data.frame(go_down)\
+\
+write.csv(go_up_df, "GO_upregulated_full_results.csv", row.names = FALSE)\
+write.csv(go_down_df, "GO_downregulated_full_results.csv", row.names = FALSE)\
+\
+# -------------------------\
+# 4. Create REVIGO input files\
+# -------------------------\
+\
+if (nrow(go_up_df) > 0) \{\
+  \
+  revigo_up <- go_up_df[, c("ID", "p.adjust")]\
+  \
+  write.table(\
+    revigo_up,\
+    "REVIGO_upregulated_input.txt",\
+    sep = "\\t",\
+    row.names = FALSE,\
+    col.names = FALSE,\
+    quote = FALSE\
+  )\
+\}\
+\
+if (nrow(go_down_df) > 0) \{\
+  \
+  revigo_down <- go_down_df[, c("ID", "p.adjust")]\
+  \
+  write.table(\
+    revigo_down,\
+    "REVIGO_downregulated_input.txt",\
+    sep = "\\t",\
+    row.names = FALSE,\
+    col.names = FALSE,\
+    quote = FALSE\
+  )\
+\}\
+\
+cat("\\nREVIGO input files created:\\n")\
+cat("REVIGO_upregulated_input.txt\\n")\
+cat("REVIGO_downregulated_input.txt\\n")\
+\
+# ============================================================\
+# PART B. UPSTREAM REGULATOR ANALYSIS\
+# ============================================================\
+\
+# -------------------------\
+# 5. Select enrichR databases\
+# -------------------------\
+\
+dbs_use <- c(\
+  "TRRUST_Transcription_Factors_2019",\
+  "ChEA_2022"\
+)\
+\
+available_dbs <- listEnrichrDbs()\
+\
+missing_dbs <- dbs_use[!dbs_use %in% available_dbs$libraryName]\
+\
+if (length(missing_dbs) > 0) \{\
+  \
+  warning("Some databases were not found in enrichR:")\
+  print(missing_dbs)\
+  \
+  dbs_use <- dbs_use[dbs_use %in% available_dbs$libraryName]\
+\}\
+\
+# -------------------------\
+# 6. Run enrichR\
+# -------------------------\
+\
+upstream_up <- enrichr(up_genes_symbol, dbs_use)\
+upstream_down <- enrichr(down_genes_symbol, dbs_use)\
+\
+# -------------------------\
+# 7. Combine enrichR results\
+# -------------------------\
+\
+format_enrichr_results <- function(enrichr_object, direction_label) \{\
+  \
+  result <- bind_rows(\
+    \
+    lapply(names(enrichr_object), function(db_name) \{\
+      \
+      df <- enrichr_object[[db_name]]\
+      \
+      if (is.null(df) || nrow(df) == 0) \{\
+        return(NULL)\
+      \}\
+      \
+      df$Database <- db_name\
+      df$Direction <- direction_label\
+      \
+      return(df)\
+    \})\
+  )\
+  \
+  return(result)\
+\}\
+\
+upstream_up_df <- format_enrichr_results(\
+  upstream_up,\
+  "Upregulated"\
+)\
+\
+upstream_down_df <- format_enrichr_results(\
+  upstream_down,\
+  "Downregulated"\
+)\
+\
+upstream_results_all <- bind_rows(\
+  upstream_up_df,\
+  upstream_down_df\
+)\
+\
+# -------------------------\
+# 8. Save results\
+# -------------------------\
+\
+write.csv(\
+  upstream_results_all,\
+  "upstream_regulators_all_results.csv",\
+  row.names = FALSE\
+)\
+\
+write_xlsx(\
+  list(\
+    Upregulated = upstream_up_df,\
+    Downregulated = upstream_down_df,\
+    All_results = upstream_results_all\
+  ),\
+  "upstream_regulators_enrichR_results.xlsx"\
+)\
+\
+# -------------------------\
+# 9. Clean interpretable results\
+# -------------------------\
+\
+upstream_clean <- upstream_results_all %>%\
+  \
+  filter(!is.na(Adjusted.P.value)) %>%\
+  \
+  filter(Direction %in% c(\
+    "Upregulated",\
+    "Downregulated"\
+  )) %>%\
+  \
+  filter(!grepl(\
+    "mouse|Mouse|rat|Rat|HepG2|SKOV3|Ovary|OvarianCancer|MCF7|K562|HeLa|A549|hg19|ChIP-Seq",\
+    Term\
+  )) %>%\
+  \
+  arrange(Direction, Adjusted.P.value)\
+\
+write.csv(\
+  upstream_clean,\
+  "upstream_regulators_clean_results.csv",\
+  row.names = FALSE\
+)\
+\
+# -------------------------\
+# 10. Bubble plot\
+# -------------------------\
+\
+plot_df <- upstream_clean %>%\
+  group_by(Direction) %>%\
+  slice_head(n = 7) %>%\
+  ungroup()\
+\
+# Rename facet labels\
+plot_df$Direction <- factor(\
+  plot_df$Direction,\
+  levels = c("Downregulated", "Upregulated"),\
+  labels = c("A", "B")\
+)\
+\
+plot_df$minus_log10_p <- -log10(\
+  plot_df$Adjusted.P.value\
+)\
+\
+plot_df$Term_clean <- plot_df$Term %>%\
+  str_replace(" human", "") %>%\
+  str_replace(" Human", "") %>%\
+  str_replace(" \\\\(.*\\\\)$", "") %>%\
+  str_wrap(width = 25)\
+\
+p_upstream <- ggplot(\
+  plot_df,\
+  aes(\
+    x = minus_log10_p,\
+    y = reorder(Term_clean, minus_log10_p),\
+    size = Combined.Score,\
+    color = Database\
+  )\
+) +\
+  \
+  geom_point(alpha = 0.85) +\
+  \
+  facet_wrap(~Direction, scales = "free_y") +\
+  \
+  scale_x_continuous(\
+    limits = c(1.2, 4.5),\
+    expand = expansion(mult = c(0.05, 0.10))\
+  ) +\
+  \
+  theme_bw() +\
+  \
+  labs(\
+    x = "-log10 adjusted p-value",\
+    y = "Predicted upstream regulator",\
+    size = "Combined score",\
+    color = "Database"\
+  ) +\
+  \
+  theme(\
+  strip.background = element_blank(),\
+  strip.text = element_text(\
+    size = 14,\
+    face = "plain",\
+    hjust = 0\
+  ),\
+  axis.text.y = element_text(size = 8, color = "black"),\
+  axis.text.x = element_text(size = 8),\
+  axis.title.x = element_text(size = 10),\
+  axis.title.y = element_text(size = 10),\
+  axis.title = element_text(size = 14),\
+  legend.position = "right"\
+)\
+\
+p_upstream\
+\
+ggsave(\
+  "upstream_regulators_clean_bubbleplot.pdf",\
+  p_upstream,\
+  width = 10,\
+  height = 6\
+)\
+\
+ggsave(\
+  "upstream_regulators_clean_bubbleplot.png",\
+  p_upstream,\
+  width = 10,\
+  height = 6,\
+  dpi = 300\
+)\
+\
+# -------------------------\
+# 11. Final summary\
+# -------------------------\
+\
+cat("\\nFiles generated:\\n")\
+\
+cat("GO_upregulated_full_results.csv\\n")\
+cat("GO_downregulated_full_results.csv\\n")\
+\
+cat("REVIGO_upregulated_input.txt\\n")\
+cat("REVIGO_downregulated_input.txt\\n")\
+\
+cat("upstream_regulators_all_results.csv\\n")\
+cat("upstream_regulators_clean_results.csv\\n")\
+\
+cat("upstream_regulators_enrichR_results.xlsx\\n")\
+\
+cat("upstream_regulators_clean_bubbleplot.pdf\\n")\
+cat("upstream_regulators_clean_bubbleplot.png\\n")}

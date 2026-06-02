@@ -1,0 +1,80 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2639
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx566\tx1133\tx1700\tx2267\tx2834\tx3401\tx3968\tx4535\tx5102\tx5669\tx6236\tx6803\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 \
+library(pheatmap)\
+\
+# =========================\
+# HEATMAP usando mismas muestras que el modelo PLS-DA\
+# =========================\
+\
+# Prote\'ednas seleccionadas por VIP > 1.5\
+vip_prot_names <- vip_df_filt$Proteina\
+\
+# Matriz con esas prote\'ednas\
+X_heat <- X[, vip_prot_names, drop = FALSE]\
+\
+# Escalado por prote\'edna\
+X_heat_scaled <- scale(X_heat)\
+\
+# Transponer: filas = prote\'ednas, columnas = muestras\
+mat_heat <- t(X_heat_scaled)\
+\
+# Recuperar nombres reales de prote\'ednas\
+vip_indices_all <- proteina_ids[as.integer(gsub("Prot", "", rownames(mat_heat)))]\
+rownames(mat_heat) <- P$name[vip_indices_all]\
+\
+# =========================\
+# QUITAR Ct31 SOLO DE LA VISUALIZACI\'d3N\
+# =========================\
+\
+mat_heat <- mat_heat[, colnames(mat_heat) != "Ct31", drop = FALSE]\
+\
+# =========================\
+# CREAR ANOTACI\'d3N DE COLUMNAS\
+# =========================\
+\
+# asegurar nombres de muestra en Y\
+names(Y) <- rownames(X)\
+\
+annotation_col <- data.frame(\
+  group = Y[colnames(mat_heat)]\
+)\
+\
+rownames(annotation_col) <- colnames(mat_heat)\
+\
+# convertir a Ct / Ob\
+annotation_col$group <- factor(annotation_col$group,\
+                               levels = c("Control","Obeso"),\
+                               labels = c("Ct","Ob"))\
+\
+# =========================\
+# COLORES DE GRUPO\
+# =========================\
+\
+ann_colors <- list(\
+  group = c(\
+    "Ct" = "#2E8B57",\
+    "Ob" = "#EE7942"\
+  )\
+)\
+\
+# =========================\
+# HEATMAP\
+# =========================\
+\
+pheatmap(mat_heat,\
+         annotation_col = annotation_col,\
+         annotation_colors = ann_colors,\
+         scale = "none",\
+         cluster_rows = TRUE,\
+         cluster_cols = TRUE,\
+         show_colnames = TRUE,\
+         show_rownames = TRUE,\
+         fontsize_row = 8,\
+         fontsize_col = 8,\
+         main = "Heatmap of discriminant proteins (VIP > 1.5)")}

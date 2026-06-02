@@ -1,0 +1,268 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2639
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww19880\viewh18780\viewkind0
+\pard\tx566\tx1133\tx1700\tx2267\tx2834\tx3401\tx3968\tx4535\tx5102\tx5669\tx6236\tx6803\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 ## =========================================================\
+## Paquetes\
+## =========================================================\
+pkgs <- c("dplyr","tidyr","arules","arulesViz","circlize","readr")\
+to_install <- setdiff(pkgs, rownames(installed.packages()))\
+if(length(to_install)) install.packages(to_install)\
+lapply(pkgs, library, character.only = TRUE)\
+\
+## =========================================================\
+## 1) Cargar datos\
+## =========================================================\
+\
+# df <- read_csv("mutaciones.csv")  # con columnas: Patient, Gen_Mut\
+\
+# Limpieza\
+df <- df %>%\
+  mutate(\
+    Patient = as.character(Patient),\
+    Gen_Mut = as.character(Gen_Mut),\
+    Item    = trimws(Gen_Mut)   # el item ahora es gen+mutaci\'f3n exacta\
+  ) %>%\
+  filter(!is.na(Patient), !is.na(Item), Item != "")\
+\
+\
+(df_unique <- df %>% distinct(Patient, Item))\
+\
+## =========================================================\
+## 2) Formato transaccional para Apriori\
+## =========================================================\
+tx_list <- df_unique %>%\
+  group_by(Patient) %>%\
+  summarise(items = list(Item), .groups = "drop") %>%\
+  pull(items)\
+\
+transactions <- as(tx_list, "transactions")\
+summary(transactions)\
+inspect(head(transactions))\
+\
+## =========================================================\
+## 3) Apriori\
+## =========================================================\
+min_supp <- 0.10   # al menos en 10% de pacientes (3 de 30)\
+min_len  <- 2      # combinaciones de >=2 mutaciones\
+\
+fis <- apriori(transactions,\
+               parameter = list(supp = min_supp, target = "frequent", minlen = min_len))\
+fis <- sort(fis, by = "support", decreasing = TRUE)\
+inspect(fis)\
+\
+rules <- apriori(transactions,\
+                 parameter = list(supp = min_supp, conf = 0.6, minlen = 2))\
+rules <- sort(rules, by = "lift", decreasing = TRUE)\
+inspect(head(rules, 20))\
+\
+library(openxlsx)\
+\
+rules_df <- as(rules, "data.frame")\
+write.xlsx(rules_df, "association_rules.xlsx")\
+\
+## =========================================================\
+## 4) Matriz de co-ocurrencia\
+## =========================================================\
+library(dplyr)\
+library(tidyr)\
+\
+pairs_df <- df_unique %>%\
+  group_by(Patient) %>%\
+  summarise(ItemList = list(sort(unique(Item))), .groups = "drop") %>%\
+  rowwise() %>%\
+  mutate(Pairs = if(length(ItemList) >= 2) \
+                   list(as.data.frame(t(combn(ItemList, 2)), stringsAsFactors = FALSE)) \
+                 else list(data.frame(V1 = character(), V2 = character()))) %>%\
+  unnest(Pairs) %>%                      # convierte cada par en fila\
+  ungroup() %>%\
+  mutate(a = pmin(V1, V2), \
+         b = pmax(V1, V2)) %>%\
+  count(a, b, name = "weight") %>%\
+  arrange(desc(weight))\
+\
+head(pairs_df)\
+\
+write.xlsx(pairs_df, "matriz_coocurrencia.xlsx")\
+\
+\
+## =========================================================\
+## 5) Heatmap\
+## =========================================================\
+library(dplyr)\
+\
+# ---- Prep: de edge list -> matriz y filtrado ----\
+library(dplyr)\
+\
+min_weight <- 3   # umbral de co-ocurrencia (aj\'fastalo)\
+top_k      <- 40  # n\'ba m\'e1x. de mutaciones a mostrar\
+\
+pairs_use <- pairs_df %>% filter(weight >= min_weight)\
+\
+# matriz sim\'e9trica\
+nodes <- sort(unique(c(pairs_use$a, pairs_use$b)))\
+pairs_use$a <- factor(pairs_use$a, levels = nodes)\
+pairs_use$b <- factor(pairs_use$b, levels = nodes)\
+\
+mat_upper <- xtabs(weight ~ a + b, data = pairs_use)\
+co_mat <- mat_upper + t(mat_upper)\
+diag(co_mat) <- 0\
+\
+# quedarnos con las top mutaciones por \'93grado\'94 (suma de pesos)\
+deg <- rowSums(co_mat)\
+keep <- names(sort(deg, decreasing = TRUE))[seq_len(min(top_k, length(deg)))]\
+co_mat2 <- co_mat[keep, keep]\
+\
+# ---- Plot heatmap ----\
+if (!requireNamespace("pheatmap", quietly = TRUE)) install.packages("pheatmap")\
+pheatmap::pheatmap(\
+  co_mat2,\
+  cluster_rows = TRUE, cluster_cols = TRUE,\
+  display_numbers = FALSE, border_color = NA,\
+  main = sprintf("Co-ocurrencia (\uc0\u8805 %d), top %d mutaciones", min_weight, length(keep))\
+)\
+\
+\
+## =========================================================\
+## 7) Red\
+## =========================================================\
+\
+min_weight <- 3\
+top_k      <- 50\
+\
+library(dplyr)\
+\
+# filtrar pares y quedarnos con top mutaciones por grado\
+pairs_use <- pairs_df %>% filter(weight >= min_weight)\
+\
+nodes <- sort(unique(c(pairs_use$a, pairs_use$b)))\
+deg <- vapply(nodes, function(n)\
+  sum(pairs_use$weight[pairs_use$a == n | pairs_use$b == n]), numeric(1))\
+keep <- names(sort(deg, decreasing = TRUE))[seq_len(min(top_k, length(deg)))]\
+\
+edges <- pairs_use %>% filter(a %in% keep, b %in% keep)\
+\
+# ---- Plot con igraph + ggraph ----\
+if (!requireNamespace("igraph", quietly = TRUE)) install.packages("igraph")\
+if (!requireNamespace("ggraph", quietly = TRUE)) install.packages("ggraph")\
+\
+library(igraph); library(ggraph); library(ggplot2)\
+\
+g <- graph_from_data_frame(edges, directed = FALSE)\
+E(g)$weight_scaled <- scales::rescale(E(g)$weight, to = c(0.3, 3))\
+V(g)$degree_w <- strength(g)\
+\
+ggraph(g, layout = "fr") +\
+  geom_edge_link(aes(width = weight), alpha = 0.4) +\
+  geom_node_point(aes(size = degree_w)) +\
+  geom_node_text(aes(label = name), repel = TRUE, size = 3) +\
+  scale_edge_width(range = c(0.3, 2.5), guide = "none") +\
+  scale_size(range = c(2, 8), guide = "none") +\
+  theme_void() +\
+  ggtitle(sprintf("Red de co-ocurrencia (\uc0\u8805 %d, top %d)", min_weight, length(keep)))\
+\
+\
+## =========================================================\
+## 7) Circos\
+## =========================================================\
+library(dplyr)\
+library(circlize)\
+# ----------------------------\
+# Par\'e1metros\
+# ----------------------------\
+min_weight <- 3\
+top_k      <- 40\
+\
+# ----------------------------\
+# Filtrado y selecci\'f3n de nodos\
+# ----------------------------\
+pairs_use <- pairs_df %>% dplyr::filter(weight >= min_weight)\
+\
+nodes <- sort(unique(c(pairs_use$a, pairs_use$b)))\
+deg <- vapply(nodes, function(n) sum(pairs_use$weight[pairs_use$a == n | pairs_use$b == n]), numeric(1))\
+keep <- names(sort(deg, decreasing = TRUE))[seq_len(min(top_k, length(deg)))]\
+\
+pairs_plot <- pairs_use %>% dplyr::filter(a %in% keep, b %in% keep)\
+\
+# ----------------------------\
+# Helpers de etiquetado\
+# ----------------------------\
+wrap_label <- function(x, width = 22) \{\
+  vapply(x, function(s) \{\
+    s1 <- sub("_", "_\\n", s)                 \
+    paste(strwrap(s1, width = width), collapse = "\\n")\
+  \}, FUN.VALUE = character(1))\
+\}\
+\
+# Forzar EXACTAMENTE 3 l\'edneas para el patr\'f3n objetivo\
+force_three_lines <- function(s, width_rest = 14) \{\
+  pos <- regexpr("_", s)[1]\
+  if (pos > 0) \{\
+    first <- substr(s, 1, pos)               \
+    rest  <- substr(s, pos + 1, nchar(s))    # resto\
+    parts <- strwrap(rest, width = width_rest)\
+    parts <- parts[1:min(2, length(parts))]  # 2\'aa y 3\'aa l\'ednea m\'e1x.\
+    paste(c(first, parts), collapse = "\\n")\
+  \} else \{\
+    n <- nchar(s); k1 <- round(n/3); k2 <- round(2*n/3)\
+    paste0(substr(s,1,k1), "\\n", substr(s,k1+1,k2), "\\n", substr(s,k2+1,n))\
+  \}\
+\}\
+\
+# ----------------------------\
+# Mapa de labels (wrap general + 3 l\'edneas para la mutaci\'f3n larga)\
+# ----------------------------\
+pattern_target <- "c\\\\.143-43_143-30del"   # ajusta si hiciera falta\
+\
+labs_orig <- sort(unique(c(pairs_plot$a, pairs_plot$b)))\
+label_map <- setNames(wrap_label(labs_orig, width = 22), labs_orig)\
+idx <- grepl(pattern_target, labs_orig)\
+label_map[idx] <- vapply(labs_orig[idx], force_three_lines, character(1), width_rest = 12)\
+\
+# Aplicar labels finales\
+pairs_plot <- pairs_plot %>%\
+  dplyr::mutate(a = unname(label_map[a]),\
+                b = unname(label_map[b]))\
+\
+# ----------------------------\
+# Colores y circos (pegando etiquetas al anillo y ampliando canvas)\
+# ----------------------------\
+labs <- sort(unique(c(pairs_plot$a, pairs_plot$b)))\
+set.seed(123)\
+grid.col <- setNames(grDevices::hcl.colors(length(labs), "Dark3"), labs)\
+\
+circos.clear()\
+circos.par(\
+  gap.degree  = 0.6,\
+  start.degree = 90,\
+  cell.padding = c(0, 0, 0, 0),        \
+  track.margin = c(0.001, 0.001),      \
+  canvas.xlim  = c(-1.18, 1.18),       \
+  canvas.ylim  = c(-1.18, 1.18)\
+)\
+\
+chordDiagram(\
+  pairs_plot,\
+  grid.col = grid.col,\
+  transparency = 0.25,\
+  annotationTrack = "grid",\
+  preAllocateTracks = 1\
+)\
+\
+# Etiquetas m\'e1s cercanas al anillo (offset menor) y tama\'f1o reducido\
+circos.trackPlotRegion(track.index = 1, bg.border = NA, panel.fun = function(x, y)\{\
+  lab <- CELL_META$sector.index\
+  # offset general peque\'f1o; si quieres a\'fan m\'e1s cerca, baja a mm_y(0.20)\
+  off <- if (grepl("^HPX", lab)) mm_y(0.18) else mm_y(0.28)\
+  circos.text(\
+    CELL_META$xcenter,\
+    CELL_META$ylim[1] - off,           \
+    lab,\
+    facing = "clockwise", niceFacing = TRUE,\
+    adj = c(0, 0.5),\
+    cex = 0.4                         \
+  )\
+\})}

@@ -1,0 +1,411 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2639
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx566\tx1133\tx1700\tx2267\tx2834\tx3401\tx3968\tx4535\tx5102\tx5669\tx6236\tx6803\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 # ============================================================\
+# TFM: Candidate rare variants in severe obesity NGS panel\
+# Final multipanel figure A-D\
+# A: filtering flow\
+# B: recurrent genes\
+# C: variant consequences\
+# D: patient-gene heatmap\
+# ============================================================\
+\
+library(dplyr)\
+library(stringr)\
+library(ggplot2)\
+library(patchwork)\
+\
+if ("package:plyr" %in% search()) \{\
+  detach("package:plyr", unload = TRUE)\
+\}\
+\
+\
+df$Patient <- gsub("^:", "", df$Patient)\
+\
+# ----------------------------\
+# 1. Data preparation\
+# ----------------------------\
+\
+df <- data.frame(df)\
+\
+df$Gene <- stringr::str_extract(df$Gen_Mut, "^[^_]+")\
+\
+df$gnomAD <- as.numeric(df$gnomAD)\
+df$REVEL  <- as.numeric(df$REVEL)\
+\
+df$CADD <- as.character(df$CADD)\
+df$CADD <- ifelse(\
+  grepl("^\\\\d\{4\}$", df$CADD),\
+  sub("(\\\\d)(\\\\d\{3\})$", "\\\\1.\\\\2", df$CADD),\
+  df$CADD\
+)\
+df$CADD <- as.numeric(df$CADD)\
+\
+# ----------------------------\
+# 2. Filtering flow\
+# ----------------------------\
+\
+total_variants <- df\
+\
+rare_variants <- df %>%\
+  dplyr::filter(gnomAD < 1)\
+\
+rare_non_benign <- rare_variants %>%\
+  dplyr::filter(!grepl("Benign", Classification, ignore.case = TRUE))\
+\
+candidate_variants <- rare_non_benign %>%\
+  dplyr::filter(!grepl("intron", Type, ignore.case = TRUE)) %>%\
+  dplyr::mutate(\
+    Type_short = dplyr::case_when(\
+      grepl("missense", Type, ignore.case = TRUE) ~ "Missense",\
+      grepl("stop_gained", Type, ignore.case = TRUE) ~ "Stop-gained",\
+      grepl("frameshift", Type, ignore.case = TRUE) ~ "Frameshift",\
+      grepl("splice_acceptor", Type, ignore.case = TRUE) ~ "Splice acceptor",\
+      grepl("splice_donor", Type, ignore.case = TRUE) ~ "Splice donor",\
+      grepl("splice_region", Type, ignore.case = TRUE) ~ "Splice region",\
+      grepl("synonymous", Type, ignore.case = TRUE) ~ "Synonymous",\
+      grepl("UTR", Type, ignore.case = TRUE) ~ "UTR",\
+      TRUE ~ "Other"\
+    ),\
+    Functional_class = dplyr::case_when(\
+      Type_short %in% c("Stop-gained", "Frameshift", "Splice acceptor", "Splice donor") ~ "Loss-of-function",\
+      Type_short == "Missense" ~ "Missense",\
+      TRUE ~ "Other"\
+    )\
+  )\
+\
+filter_flow <- data.frame(\
+  Step = c(\
+    "Total variants",\
+    "Rare variants\\ngnomAD <1%",\
+    "Rare non-benign\\nvariants",\
+    "Candidate variants\\nnon-intronic"\
+  ),\
+  n = c(\
+    nrow(total_variants),\
+    nrow(rare_variants),\
+    nrow(rare_non_benign),\
+    nrow(candidate_variants)\
+  )\
+)\
+\
+filter_flow$Step <- factor(filter_flow$Step, levels = filter_flow$Step)\
+\
+# ----------------------------\
+# 3. Summary tables\
+# ----------------------------\
+\
+candidate_burden <- candidate_variants %>%\
+  dplyr::distinct(Patient, Gen_Mut) %>%\
+  dplyr::count(Patient, name = "candidate_variants")\
+\
+candidate_gene_burden <- candidate_variants %>%\
+  dplyr::distinct(Patient, Gene) %>%\
+  dplyr::count(Patient, name = "candidate_genes")\
+\
+candidate_gene_freq <- candidate_variants %>%\
+  dplyr::distinct(Patient, Gene) %>%\
+  dplyr::count(Gene, sort = TRUE, name = "n_patients")\
+\
+candidate_type_freq <- candidate_variants %>%\
+  dplyr::count(Type_short, sort = TRUE, name = "n_variants")\
+\
+candidate_summary <- data.frame(\
+  Metric = c(\
+    "Patients with >=1 candidate variant",\
+    "Patients with >=2 candidate variants",\
+    "Patients with >=3 candidate variants"\
+  ),\
+  n = c(\
+    sum(candidate_burden$candidate_variants >= 1),\
+    sum(candidate_burden$candidate_variants >= 2),\
+    sum(candidate_burden$candidate_variants >= 3)\
+  )\
+)\
+\
+candidate_summary$percent <- 100 * candidate_summary$n / length(unique(df$Patient))\
+\
+candidate_table <- candidate_variants %>%\
+  dplyr::select(\
+    Patient,\
+    Gene,\
+    Gen_Mut,\
+    Classification,\
+    Type,\
+    Type_short,\
+    Functional_class,\
+    gnomAD,\
+    CADD,\
+    REVEL\
+  ) %>%\
+  dplyr::arrange(Gene, Patient, Gen_Mut)\
+\
+candidate_table_priority <- candidate_table %>%\
+  dplyr::filter(\
+    Type_short == "Missense",\
+    CADD >= 15\
+  ) %>%\
+  dplyr::arrange(desc(CADD))\
+\
+# ----------------------------\
+# 4. Heatmap ordering\
+# ----------------------------\
+\
+patient_order <- candidate_gene_burden %>%\
+  dplyr::arrange(desc(candidate_genes), Patient) %>%\
+  dplyr::pull(Patient)\
+\
+gene_order <- candidate_gene_freq %>%\
+  dplyr::arrange(desc(n_patients), Gene) %>%\
+  dplyr::pull(Gene)\
+\
+heatmap_long <- candidate_variants %>%\
+  dplyr::distinct(Patient, Gene, Functional_class) %>%\
+  dplyr::mutate(\
+    Patient = factor(Patient, levels = rev(patient_order)),\
+    Gene = factor(Gene, levels = gene_order),\
+    Functional_class = factor(\
+      Functional_class,\
+      levels = c("Loss-of-function", "Missense", "Other")\
+    )\
+  )\
+\
+# ----------------------------\
+# 5. Common theme\
+# ----------------------------\
+\
+theme_common <- theme_classic(base_size = 9) +\
+  theme(\
+    plot.title = element_text(face = "plain", size = 12),\
+    axis.title = element_text(size = 9),\
+    axis.text = element_text(size = 8),\
+    legend.title = element_text(size = 8),\
+    legend.text = element_text(size = 7)\
+  )\
+\
+# ----------------------------\
+# 6. Panel A: filtering flow\
+# ----------------------------\
+\
+pA <- ggplot(filter_flow, aes(x = Step, y = n)) +\
+  geom_col(fill = "#6F7F6A", width = 0.65, col = "black") +\
+  geom_text(aes(label = n), vjust = -0.4, size = 3) +\
+  labs(\
+    title = "A",\
+    x = NULL,\
+    y = "Number of variants"\
+  ) +\
+  theme_common +\
+  theme(\
+    legend.position = "none",\
+    axis.text.x = element_text(size = 8),\
+    plot.margin = margin(5, 5, 5, 5)\
+  )\
+\
+# ----------------------------\
+# 7. Panel B: recurrent genes\
+# ----------------------------\
+\
+pB <- ggplot(candidate_gene_freq,\
+             aes(x = reorder(Gene, n_patients), y = n_patients)) +\
+  geom_col(fill = "#6F7F6A", col = "black") +\
+  coord_flip() +\
+  labs(\
+    title = "B",\
+    x = "Gene",\
+    y = "Number of patients"\
+  ) +\
+  theme_common +\
+  theme(\
+    legend.position = "none"\
+  )\
+\
+# ----------------------------\
+# 8. Panel C: variant consequences\
+# ----------------------------\
+\
+pC <- ggplot(candidate_type_freq,\
+             aes(x = reorder(Type_short, n_variants), y = n_variants)) +\
+  geom_col(fill = "#6F7F6A", col = "black") +\
+  coord_flip() +\
+  labs(\
+    title = "C",\
+    x = "Variant consequence",\
+    y = "Number of variants"\
+  ) +\
+  theme_common +\
+  theme(\
+    legend.position = "none"\
+  )\
+\
+# ----------------------------\
+# 9. Panel D: patient-gene heatmap\
+# ----------------------------\
+\
+pD <- ggplot(heatmap_long,\
+             aes(x = Gene, y = Patient, fill = Functional_class)) +\
+  geom_tile(color = "white", linewidth = 0.25) +\
+  scale_fill_manual(\
+    values = c(\
+      "Loss-of-function" = "#8C4A4A",\
+      "Missense" = "#4C6A92",\
+      "Other" = "#7A7A7A"\
+    ),\
+    drop = FALSE\
+  ) +\
+  labs(\
+    title = "D",\
+    x = "Gene",\
+    y = "Patient",\
+    fill = "Variant class"\
+  ) +\
+  theme_common +\
+  theme(\
+    axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 6),\
+    axis.text.y = element_text(size = 6),\
+    legend.position = "bottom",\
+    legend.key.size = unit(0.35, "cm")\
+  )\
+\
+# ----------------------------\
+# 10. Final multipanel figure\
+# ----------------------------\
+\
+final_plot <- ( pA | pB) / (pC | pD)  +\
+  plot_layout(heights = c(1, 1.35))\
+\
+final_plot\
+\
+# ----------------------------\
+# 11. Save outputs\
+# ----------------------------\
+\
+ggsave(\
+  filename = "candidate_variant_multipanel_ABCD.png",\
+  plot = final_plot,\
+  width = 10,\
+  height = 12,\
+  dpi = 600\
+)\
+\
+ggsave(\
+  filename = "candidate_variant_multipanel_ABCD.pdf",\
+  plot = final_plot,\
+  width = 10,\
+  height = 12\
+)\
+\
+write.csv(filter_flow, "filtering_flow.csv", row.names = FALSE)\
+write.csv(candidate_summary, "candidate_variant_summary.csv", row.names = FALSE)\
+write.csv(candidate_burden, "candidate_variant_burden_by_patient.csv", row.names = FALSE)\
+write.csv(candidate_gene_burden, "candidate_gene_burden_by_patient.csv", row.names = FALSE)\
+write.csv(candidate_gene_freq, "candidate_gene_frequency.csv", row.names = FALSE)\
+write.csv(candidate_type_freq, "candidate_variant_type_frequency.csv", row.names = FALSE)\
+write.csv(candidate_table, "candidate_variant_table.csv", row.names = FALSE)\
+write.csv(candidate_table_priority, "candidate_variant_priority_table.csv", row.names = FALSE)\
+\
+install.packages("writexl")  # solo la primera vez\
+library(writexl)\
+\
+write_xlsx(candidate_table, "candidate_variant_table.xlsx")\
+\
+\
+\
+# ----------------------------\
+# Summary values for Results\
+# ----------------------------\
+\
+# Number of patients\
+n_total_patients <- dplyr::n_distinct(df$Patient)\
+n_candidate_patients <- dplyr::n_distinct(candidate_variants$Patient)\
+\
+n_total_patients\
+n_candidate_patients\
+\
+# Filtering numbers\
+filter_flow\
+\
+# Variant burden per patient\
+candidate_burden\
+\
+summary(candidate_burden$candidate_variants)\
+median(candidate_burden$candidate_variants)\
+range(candidate_burden$candidate_variants)\
+IQR(candidate_burden$candidate_variants)\
+\
+# Gene burden per patient\
+candidate_gene_burden\
+\
+summary(candidate_gene_burden$candidate_genes)\
+median(candidate_gene_burden$candidate_genes)\
+range(candidate_gene_burden$candidate_genes)\
+IQR(candidate_gene_burden$candidate_genes)\
+\
+# Patients with at least 1, 2, 3 candidate variants\
+candidate_summary\
+\
+# Gene recurrence\
+candidate_gene_freq\
+\
+# Top genes only\
+candidate_gene_freq %>%\
+  dplyr::filter(n_patients > 1)\
+\
+# Variant consequence counts\
+candidate_type_freq\
+\
+# Functional class counts\
+candidate_functional_freq <- candidate_variants %>%\
+  dplyr::count(Functional_class, sort = TRUE, name = "n_variants")\
+\
+candidate_functional_freq\
+\
+# Recurrent identical variants\
+recurrent_variants <- candidate_variants %>%\
+  dplyr::count(Gen_Mut, sort = TRUE, name = "n_patients") %>%\
+  dplyr::filter(n_patients > 1)\
+\
+recurrent_variants\
+\
+# Recurrent genes but not necessarily same variant\
+recurrent_genes <- candidate_variants %>%\
+  dplyr::distinct(Patient, Gene) %>%\
+  dplyr::count(Gene, sort = TRUE, name = "n_patients") %>%\
+  dplyr::filter(n_patients > 1)\
+\
+recurrent_genes\
+\
+# CADD and REVEL summaries\
+summary(candidate_table$CADD)\
+summary(candidate_table$REVEL)\
+\
+# Priority missense variants CADD >= 15\
+candidate_table_priority\
+\
+nrow(candidate_table_priority)\
+\
+# Priority genes\
+candidate_table_priority %>%\
+  dplyr::count(Gene, sort = TRUE)\
+\
+# Save compact summary for Results\
+results_summary <- list(\
+  n_total_patients = n_total_patients,\
+  n_candidate_patients = n_candidate_patients,\
+  filter_flow = filter_flow,\
+  candidate_burden_summary = summary(candidate_burden$candidate_variants),\
+  candidate_burden_median = median(candidate_burden$candidate_variants),\
+  candidate_burden_range = range(candidate_burden$candidate_variants),\
+  candidate_gene_freq = candidate_gene_freq,\
+  candidate_type_freq = candidate_type_freq,\
+  candidate_functional_freq = candidate_functional_freq,\
+  recurrent_variants = recurrent_variants,\
+  recurrent_genes = recurrent_genes,\
+  n_priority_variants = nrow(candidate_table_priority)\
+)\
+\
+results_summary}
